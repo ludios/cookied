@@ -59,6 +59,11 @@ export function dbg<T>(obj: T): T {
 // DATABASE_URI is a "postgres:" or "postgresql:" URI, which postgres.js parses as
 // libpq does. Its `host` query parameter may name the directory containing a socket,
 // as in pg_tmp's "postgresql:///test?host=%2Ftmp%2Fephemeralpg.Xha6ii".
+//
+// Idle connections don't keep the process alive, so a server can exit by itself after
+// it stops taking requests, without ending the pool. A connection with a query in flight,
+// or one reserved by sql.begin or sql.reserve, still keeps the process alive; the
+// connection of sql.listen, between notifications, does not.
 export function default_sql(): Sql {
 	const database_uri = env("DATABASE_URI");
 	const url = new URL(database_uri);
@@ -74,7 +79,8 @@ export function default_sql(): Sql {
 	// postgres.js's default lifetime of 30 to 60 minutes.
 	const via_socket = url.searchParams.get("host")?.startsWith("/") ?? false;
 	return postgres(database_uri, {
-		max:          20,
-		max_lifetime: via_socket ? null : undefined,
+		max:           20,
+		max_lifetime:  via_socket ? null : undefined,
+		unref_sockets: true,
 	});
 }
