@@ -1,5 +1,5 @@
 {
-	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"$schema": "../../node_modules/oxlint/configuration_schema.json",
 	"extends": ["../../.oxlintrc.json"],
 	"env": {
 		"browser": true,
@@ -69,9 +69,7 @@
 		},
 		{
 			"files": [
-				"vite.config.ts",
-				"eslint.config.js",
-				"playwright.config.ts"
+				"vite.config.ts"
 			],
 			"rules": {
 				"no-console": "off"
