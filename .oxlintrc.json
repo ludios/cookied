@@ -52,8 +52,12 @@
 		// We might want to enable this in the future if we fix everything.
 		"vitest/require-mock-type-parameters": "off",
 		"@logtape/no-message-interpolation": "error",
+		"@logtape/no-dynamic-message": "error",
 		"@logtape/prefer-lazy-evaluation": "warn",
 		"@logtape/no-unawaited-log": "error",
-		"@logtape/require-meta-sink": "warn"
+		"@logtape/require-meta-sink": "warn",
+		// A sink that prints only the message, as the console sink's default formatter
+		// does, never prints a property that the message template does not name
+		"@logtape/no-unrendered-properties": "warn"
 	}
 }
