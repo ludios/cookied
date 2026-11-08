@@ -38,7 +38,7 @@ importers:
         version: 4.12.0
       postgres:
         specifier: github:ludios/postgres#prime
-        version: https://codeload.github.com/ludios/postgres/tar.gz/2279b5d51f4e4ad92b0c7119632916f66bb4e9cd
+        version: https://codeload.github.com/ludios/postgres/tar.gz/cb9e77e8d617ed85bd34f0e9171ede9f4f78d9a0
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -53,7 +53,7 @@ importers:
         version: link:../cookied
       postgres:
         specifier: github:ludios/postgres#prime
-        version: https://codeload.github.com/ludios/postgres/tar.gz/2279b5d51f4e4ad92b0c7119632916f66bb4e9cd
+        version: https://codeload.github.com/ludios/postgres/tar.gz/cb9e77e8d617ed85bd34f0e9171ede9f4f78d9a0
     devDependencies:
       '@logtape/logtape':
         specifier: ^2.4.2
@@ -1041,10 +1041,10 @@ packages:
     resolution: {integrity: sha512-LJlKCCAUFKOuZxipUdYw1NzIITEsPcgyOG9LkvRJvuKj/bRzbuRY0ARXvL0pWGpsZvn8jku+LMep2eU0seHp8g==}
     engines: {node: ^10 || ^12 || >=14}
 
-  postgres@https://codeload.github.com/ludios/postgres/tar.gz/2279b5d51f4e4ad92b0c7119632916f66bb4e9cd:
-    resolution: {gitHosted: true, integrity: sha512-T+AjGSWDIsSyAF4y46O7PLTGjkd11AYSdpW3qabsrpTZaFL4qdLDgIYRcgYJ+Uin5VCpinnfsg22hIP4sHEjIw==, tarball: https://codeload.github.com/ludios/postgres/tar.gz/2279b5d51f4e4ad92b0c7119632916f66bb4e9cd}
+  postgres@https://codeload.github.com/ludios/postgres/tar.gz/cb9e77e8d617ed85bd34f0e9171ede9f4f78d9a0:
+    resolution: {gitHosted: true, integrity: sha512-KlSvhl21AUzahb0yODq1FTAHcBroZ2BOgGC0/bEiwXvKBdD1wbHDeHBd+wToOK2R4P9q9KzkJsGvDkSSrTnJKw==, tarball: https://codeload.github.com/ludios/postgres/tar.gz/cb9e77e8d617ed85bd34f0e9171ede9f4f78d9a0}
     version: 4.0.0
-    engines: {node: '>=20'}
+    engines: {node: '>=22'}
 
   prelude-ls@1.2.1:
     resolution: {integrity: sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g==}
@@ -2029,7 +2029,9 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.2
 
-  postgres@https://codeload.github.com/ludios/postgres/tar.gz/2279b5d51f4e4ad92b0c7119632916f66bb4e9cd: {}
+  postgres@https://codeload.github.com/ludios/postgres/tar.gz/cb9e77e8d617ed85bd34f0e9171ede9f4f78d9a0:
+    dependencies:
+      '@logtape/logtape': 2.4.2
 
   prelude-ls@1.2.1:
     optional: true
