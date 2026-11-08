@@ -16,4 +16,21 @@ export type Int8 = string | number | bigint;
  */
 export declare function int8_to_number(int8: Int8): number;
 export declare function dbg<T>(obj: T): T;
+/**
+ * Convenience factory for applications: create a postgres.js pool on the database
+ * that the DATABASE_URI environment variable names. Called explicitly so that merely
+ * importing this module does nothing when DATABASE_URI is unset.
+ *
+ * DATABASE_URI is a "postgres:" or "postgresql:" URI, which postgres.js parses as
+ * libpq does. Its `host` query parameter may name the directory containing a socket,
+ * as in pg_tmp's "postgresql:///test?host=%2Ftmp%2Fephemeralpg.Xha6ii".
+ *
+ * Idle connections don't keep the process alive (by the `unref_sockets` option of the
+ * ludios/postgres fork of postgres.js), so a server can exit by itself after it stops
+ * taking requests, without ending the pool. A connection with a query in flight, or one
+ * reserved by sql.begin or sql.reserve, still keeps the process alive; the connection
+ * of sql.listen, between notifications, does not.
+ *
+ * @returns the pool, of at most 20 connections; `end()` it to close its connections
+ */
 export declare function default_sql(): Sql;
