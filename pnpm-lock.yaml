@@ -67,12 +67,6 @@ importers:
       '@sveltejs/vite-plugin-svelte':
         specifier: ^7.3.1
         version: 7.3.1(svelte@5.57.3)(vite@8.3.6(@types/node@26.6.6))
-      prettier:
-        specifier: ^3.9.10
-        version: 3.9.10
-      prettier-plugin-svelte:
-        specifier: ^4.1.1
-        version: 4.1.1(prettier@3.9.10)(svelte@5.57.3)
       svelte:
         specifier: ^5.57.3
         version: 5.57.3
@@ -638,18 +632,6 @@ packages:
     version: 4.0.0
     engines: {node: '>=22'}
 
-  prettier-plugin-svelte@4.1.1:
-    resolution: {integrity: sha512-wXvbXMjSvb4C9ENWTHXyd+ihakKCsJ6rJhLP6/8HFNj4GkZr48jqL9PoKsl2sk7SyCZRTnJ7O2TTowUpOxP/KA==}
-    engines: {node: '>=20'}
-    peerDependencies:
-      prettier: ^3.0.0
-      svelte: ^5.0.0
-
-  prettier@3.9.10:
-    resolution: {integrity: sha512-skGHTH1Yb9QvaTC4hWnRTzEYtCpApF0UMBPz+t/0ZPzP8ihefo/btKd+QA7pUE0fEwA1SbS/NmhyEcstdXOIdA==}
-    engines: {node: '>=14'}
-    hasBin: true
-
   pure-rand@8.4.2:
     resolution: {integrity: sha512-vvuOGgcuPJAirlHvuQw1TrOiw7ptaIXXmIbNuiNOY6lNGJJH49PQ1Kj4nd783nPdQhQdicgOjVI2yI/9BD6/Ng==}
 
@@ -1172,13 +1154,6 @@ snapshots:
   postgres@https://codeload.github.com/ludios/postgres/tar.gz/cb9e77e8d617ed85bd34f0e9171ede9f4f78d9a0:
     dependencies:
       '@logtape/logtape': 2.4.2
-
-  prettier-plugin-svelte@4.1.1(prettier@3.9.10)(svelte@5.57.3):
-    dependencies:
-      prettier: 3.9.10
-      svelte: 5.57.3
-
-  prettier@3.9.10: {}
 
   pure-rand@8.4.2: {}
 

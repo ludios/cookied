@@ -4,9 +4,7 @@
 	"version": "6.3.0",
 	"scripts": {
 		"build": "./node_modules/.bin/tsc -p tsconfig.build.json",
-		"test": "./node_modules/.bin/vitest run --dir lib && ./node_modules/.bin/tsc --noEmit && ../../node_modules/.bin/oxlint .",
-		"lint": "prettier --plugin-search-dir . --check . && eslint .",
-		"format": "prettier --plugin-search-dir . --write ."
+		"test": "./node_modules/.bin/vitest run --dir lib && ./node_modules/.bin/tsc --noEmit && ../../node_modules/.bin/oxlint ."
 	},
 	"type": "module",
 	"exports": {
