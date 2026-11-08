@@ -8,7 +8,7 @@
 		"test": "pnpm -r test"
 	},
 	"devDependencies": {
-		"@logtape/lint": "^2.2.3",
+		"@logtape/lint": "^2.4.2",
 		"@types/node": "^26.6.6",
 		"oxlint": "^1.72.0"
 	}

@@ -9,8 +9,8 @@ importers:
   .:
     devDependencies:
       '@logtape/lint':
-        specifier: ^2.2.3
-        version: 2.2.3(eslint@10.6.0)
+        specifier: ^2.4.2
+        version: 2.4.2(eslint@10.6.0)
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.6
@@ -313,8 +313,8 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@logtape/lint@2.2.3':
-    resolution: {integrity: sha512-GhWeGnxKxWyNg4ghEPqSw3ol5HMKBaiqEr6PsvBmasgU9sVGHCdvZoPcGxN+XxUmwmkX+xJEogatGYvtQpJ+lA==}
+  '@logtape/lint@2.4.2':
+    resolution: {integrity: sha512-2axZPC4gUivOT2elGPBEZTGO72sA2+boIR1mIU6D4oW728fFMn49uOCl4uLGq+P4vTAiE2ufLWAkQxhQw/I9ZA==}
     peerDependencies:
       eslint: '>=8.0.0'
     peerDependenciesMeta:
@@ -1447,7 +1447,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  '@logtape/lint@2.2.3(eslint@10.6.0)':
+  '@logtape/lint@2.4.2(eslint@10.6.0)':
     optionalDependencies:
       eslint: 10.6.0
 
