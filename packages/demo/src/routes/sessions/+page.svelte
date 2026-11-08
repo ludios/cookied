@@ -10,7 +10,7 @@
 	async function remove_session(id: number) {
 		const obj = await (await fetch(`/api/sessions/${id}`, { method: "DELETE" })).json();
 		if (!obj.success) {
-			logger.warn(`DELETE /api/sessions/${id} returned {obj}`, { obj });
+			logger.warn("DELETE /api/sessions/{id} returned {obj}", { id, obj });
 		}
 		await refreshAll();
 	}
