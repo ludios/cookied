@@ -28,8 +28,10 @@ reusing the row that won (e.g. reset_password.rb:162-173).
 - **Recovery codes**: `account_recovery_codes(id, code, PK(id, code))`, stored as **plaintext**
   (recovery_codes.rb:197).
 - **Tokens**: `account_password_reset_keys(id, key, deadline DEFAULT now()+1 day,
-  email_last_sent)`. The email_auth, lockout, login-change and remember (14-day) tables have the
-  same shape. `account_verification_keys` has no deadline. `key` is the raw
+  email_last_sent)`. The email_auth and lockout tables have the same shape; the login-change table
+  has `login` instead of `email_last_sent`, and the remember (14-day) table has no
+  `email_last_sent`. `account_verification_keys` has `requested_at` instead of a deadline
+  (README:566-623). `key` is the raw
   `SecureRandom.urlsafe_base64(32)` value (256 bits, base.rb:753-755); users receive an HMAC of
   it (§3).
 - **Sessions** (an optional feature): `account_active_session_keys(account_id, session_id,
@@ -73,14 +75,18 @@ It does **not** protect this app. The app role can still:
 
 Remote code execution also sees plaintext passwords at login.
 
-**Adopting it in the target is direct**, since the argon2 variant fits the PHC strings it already
-stores. Caveats:
+**Adopting it in cookied is direct**, since the argon2 variant fits the PHC strings that cookied
+already stores. Caveats:
 1. The **system-versioned history table** needs the same REVOKE.
 2. `get_salt` returns NULL for unknown users, so keep the decoy hash in the app.
-3. The argon2 binding must accept an explicit salt and reproduce the PHC string exactly
-   (unverified for the Node libraries).
+3. The argon2 binding must accept an explicit salt and reproduce the PHC string exactly. cookied's
+   `packages/cookied/lib/password.ts` already does both (`parse_phc`, then `argon2_tag` with the
+   parsed salt, then `format_phc`).
 4. The SQL `=` is not constant-time (minor).
 5. Superuser dumps still contain the hashes.
+6. Untrusted roles must not be able to create objects in any schema on the functions'
+   `search_path` (`public, pg_temp` by default), or the functions must schema-qualify every name,
+   as PostgreSQL's documentation of `SECURITY DEFINER` advises.
 
 ## 2. Login state machine
 
@@ -183,8 +189,10 @@ webauthn 10, totp 20, sms 30, recovery 40), and redirects when only one is avail
 - **Library and secret**: ROTP. The secret comes from `ROTP::Base32.random_base32` (otp.rb:412-415;
   160 bits, unverified). Setup accepts 16 or 32 base32 characters (:400).
 - **Storage**: the raw secret.
-  - With `hmac_secret`, the user receives base32(HMAC-SHA256(hmac_secret, raw)) truncated to the
-    same length (:339-345, 391-393, 424-427). **A DB dump alone cannot generate codes.**
+  - With `hmac_secret`, the user receives a key derived from HMAC-SHA256(hmac_secret, the
+    base32-decoded raw secret): for each of the raw secret's N characters, Rodauth's own
+    `base32_encode` maps one digest byte to the base32 character at `byte % 32`, which is not
+    standard Base32 (:339-345, 391-393, 424-427). **A DB dump alone cannot generate codes.**
   - The price: rotating `hmac_secret` changes every user's secret, hence the old-secret fallback
     (:261).
   - Without `hmac_secret`, setup accepts any well-formed secret the client chooses (:401-409).
@@ -252,8 +260,8 @@ webauthn 10, totp 20, sms 30, recovery 40), and redirects when only one is avail
   - Credential ids are visible to anyone through allowCredentials.
   - With `attestation 'none'`, another account could register a victim's credential id and break
     the victim's usernameless login.
-  - Use a global `UNIQUE(credential_id)`. The WebAuthn spec says a relying party SHOULD reject a
-    credential id that is already registered to another user.
+  - Use a global `UNIQUE(credential_id)`. The WebAuthn Level 3 spec says a relying party SHOULD
+    reject a credential id that is already registered for any user (Level 2 said: to another user).
 
 ## 7. Recovery codes
 
@@ -323,7 +331,8 @@ webauthn 10, totp 20, sms 30, recovery 40), and redirects when only one is avail
    - one row per account per purpose, with a deadline and an `email_last_sent` throttle;
    - the token is moved from the URL into the session, then consumed by a POST under `FOR UPDATE`.
 3. **Password-hash isolation** using SECURITY DEFINER functions and a second role. It is directly
-   adoptable, provided the history table is protected too.
+   adoptable, provided the history table is protected too and the functions' `search_path` holds
+   only trusted schemas.
 4. **Conditional-UPDATE invariants**: the TOTP last-used step, the WebAuthn sign count, and a
    compare-and-swap on the password hash. Also, server-secret-derived TOTP keys, so that a DB leak
    is not a 2FA bypass.
@@ -335,7 +344,7 @@ webauthn 10, totp 20, sms 30, recovery 40), and redirects when only one is avail
 - **Enumeration**: allowed, with no decoy hash.
 - **Recovery codes**: stored in plaintext; store SHA-256 instead.
 - **Raw tokens in the DB**: they rely on an *optional* `hmac_secret`. Storing hash(token), as the
-  target already does for sessions, needs no secret.
+  cookied already does for sessions, needs no secret.
 - **Sessions**:
   - they live in the cookie, so there is no revocation unless active_sessions is used and
     `check_active_session` is called on every request;

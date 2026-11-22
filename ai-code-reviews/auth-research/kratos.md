@@ -16,12 +16,15 @@ strategy were skipped. Migrations live in `persistence/sql/migrations/sql/` (abb
   `UNIQUE (nid, identity_credential_type_id, identifier)`
   (`migrations/20191100000001000003_identities.postgres.up.sql`, `migrations/20210817181232000005_unique_credentials.postgres.up.sql`).
   An identity holds `Credentials map[CredentialsType]Credentials` (`identity/identity.go:70`). So there is one row per
-  type per identity, and **all WebAuthn keys of an identity sit in one JSON array**. The types are `password`, `totp`, `lookup_secret`,
+  type per identity, and **all of an identity's WebAuthn keys of one type (`webauthn` or `passkey`) sit in one JSON
+  array**, so an identity with both types has two arrays. The types are `password`, `totp`, `lookup_secret`,
   `webauthn`, `passkey`, `code`, … (`identity/credentials.go:91-101`).
 - **Password.** Stored as `{"hashed_password": "<PHC>"}` (`identity/credentials_password.go`). The default algorithm is bcrypt with cost 12; argon2id is
   optional (`embedx/config.schema.json:2829-2835,2890-2897`).
 - **TOTP.** Stored as `{"totp_url": "otpauth://…?secret=…"}`, **in plaintext** in JSONB (`identity/credentials_totp.go`). The `cipher/`
-  package (AES-GCM or XChaCha20, keyed from `secrets.cipher`) is used only for OIDC tokens (`selfservice/strategy/oidc/strategy.go:980-991`).
+  package (AES-GCM or XChaCha20, keyed from `secrets.cipher`) is used only by the OIDC strategy: for the stored provider tokens
+  (`selfservice/strategy/oidc/strategy.go:980-991`, decrypted for export at `identity/identity.go:505`) and the OAuth `state`
+  parameter (`selfservice/strategy/oidc/state.go:81`).
 - **WebAuthn and passkeys.** Both use the same struct `CredentialsWebAuthnConfig{credentials[], user_handle}`. Each credential stores id,
   public_key, attestation_type, AAGUID, sign_count, clone_warning, display_name, added_at, `is_passwordless`, the
   UP/UV/BE/BS flags and the transports (`identity/credentials_webauthn.go`).
@@ -56,7 +59,8 @@ strategy were skipped. Migrations live in `persistence/sql/migrations/sql/` (abb
   So every consumer must go through whoami or `DoesSessionSatisfy`. **Setting that option to `aal1` silently turns off
   second-factor enforcement.**
 - **Computing the AAL.** A session is aal2 only if its AMR contains at least one aal1 entry AND at least one aal2 entry. An OIDC or SAML entry at aal2 counts as both
-  (`session/session.go:243-274`). So no single method can produce aal2 on its own.
+  (`session/session.go:243-274`). So no single local method (password, TOTP, WebAuthn, code, lookup secret) can produce
+  aal2 on its own, but a single OIDC or SAML entry at aal2 (an upstream provider that reported MFA) can.
 - **Upgrading to aal2.** An aal2 login flow requires an existing session (`login/handler.go:195-198,937-943`). The second-factor
   strategies take the user from `sess.IdentityID`, never from the request (`totp/login.go:120`, `lookup/login.go:115`). Each
   strategy declines any flow whose requested AAL differs from its own (`login/aal.go:13-18`). On success, the method is appended to the AMR of
@@ -115,7 +119,8 @@ strategy were skipped. Migrations live in `persistence/sql/migrations/sql/` (abb
 - **Secret and generation.** 160-bit secret, 6 digits, 30 s period, via pquerna/otp (`totp/generator.go:27-39`).
 - **Enrollment.** A new key is generated each time a settings flow is rendered and is kept in the flow's `internal_context`
   (`totp/settings.go:278-286`). It is saved only after the user submits a valid code (`:186-207`). The session then gets an aal2 AMR entry (`:219-225`).
-- **Time window.** `totp.Validate(code, secret)` (`totp/login.go:135`) uses the library default, which I believe is ±1 time step (unverified: library code not read).
+- **Time window.** `totp.Validate(code, secret)` (`totp/login.go:135`) uses pquerna/otp's fixed options: period 30 s and skew 1, i.e.
+  ±1 time step (pquerna/otp v1.4.0 `totp/totp.go:33-47`, read upstream, not in the clone).
 - **Replay prevention:** absent. The config stores only `totp_url`, so no used time step is remembered. **Attempt limiting:** absent in the open-source edition.
 - **Removal** requires a privileged session. Nothing prevents removing the last second factor (`totp/settings.go:230-242`).
 
@@ -125,7 +130,8 @@ strategy were skipped. Migrations live in `persistence/sql/migrations/sql/` (abb
   after a success (`webauthn/login.go:90,300-304`) but kept after a failure. It lives as long as the flow (1h), plus whatever timeout the library applies (unverified).
 - **Two strategies, two credential types, one JSON struct:**
   - **`webauthn`** (`webauthn/settings.go:348-411`, `driver/config/config.go:1570-1584`): `user.id` = the identity UUID's bytes;
-    user name and display name = the RP display name (`x/webauthnx/user.go:99-105`); UV always **`discouraged`**; residentKey,
+    user name and display name = the RP display name, because this strategy never sets `User.Name` and both getters then fall
+    back to the RP display name (`x/webauthnx/user.go:33-39`, `webauthn/settings.go:391`); UV always **`discouraged`**; residentKey,
     attachment and attestation left at library defaults; `excludeCredentials` = all existing keys. The global flag
     `webauthn.passwordless` decides whether newly added keys are first factors (aal1) or second factors (aal2)
     (`webauthn/settings.go:290-320`, `webauthn/strategy.go:128-137`). Passwordless mode asks for the username, then sends
@@ -195,7 +201,8 @@ strategy were skipped. Migrations live in `persistence/sql/migrations/sql/` (abb
 
 **(a) Best ideas, most valuable first**
 
-1. **Derive the AAL from an AMR list stored on the session.** aal2 requires one aal1 entry and one aal2 entry. `highest_available` is computed from the identity's
+1. **Derive the AAL from an AMR list stored on the session.** aal2 requires one aal1 entry and one aal2 entry (or one OIDC or SAML
+   entry at aal2, which counts as both). `highest_available` is computed from the identity's
    *current* credentials: when a user enrolls 2FA, the enrolling session gets the new AMR entry, and every other aal1 session must step up
    (`session.go:243-274`, `manager_http.go:337-456`). All of this sits behind one gate function.
 2. **Handle one-time codes carefully.** They are HMACed with a list of server secrets (so keys can rotate) and bound to a row that represents the ceremony. They are consumed
@@ -218,9 +225,9 @@ strategy were skipped. Migrations live in `persistence/sql/migrations/sql/` (abb
   passkey registration gets its own user handle.
 - **Storage design:** one JSONB document per credential type leads to read-modify-write races, row locks and JSON-path queries.
 - **Unsafe defaults:** revoking sessions after a reset or password change is opt-in; HIBP fails open.
-- **Flow objects (the question in the brief).** They exist because Kratos is headless: any UI fetches a flow, renders its
+- **Flow objects (should cookied have them?).** They exist because Kratos is headless: any UI fetches a flow, renders its
   `ui.nodes` and posts back. The row holds the expiry, the CSRF binding (checked against the CSRF cookie, `login/handler.go:764-766`),
-  challenges, pending enrollment secrets, attempt counters and continuation state. For a SvelteKit library the UI-node schema, the
+  challenges, pending enrollment secrets, attempt counters and continuation state. For cookied, a SvelteKit library, the UI-node schema, the
   browser/API duality and the continuity containers are over-engineering. Copy only a small ceremony row
   `(id, user_id, purpose, secret_or_challenge, expires_at, attempts, used_at)`, bound to the browser by a cookie.
 - **Key reuse:** `secrets.session` serves both cookie encryption and the HMAC of codes.

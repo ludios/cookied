@@ -39,7 +39,8 @@ Stack: Python, Pyramid, SQLAlchemy on PostgreSQL, Redis for sessions and rate li
 - Each second-factor view re-reads that token from the query string and rejects it if it was
   issued before the user's `last_login` (`views.py:1241-1262`), so it dies after one successful
   login. It is not bound to the browser: whoever holds the URL within 5 minutes may attempt the
-  second factor.
+  second factor. It also survives a password reset made within those 5 minutes, because a reset
+  changes `password_date` and not `last_login`.
 - The second-factor page offers whatever the user has: a TOTP form, a WebAuthn button, a link to
   the recovery-code form (`views.py:367-402`).
 - On success `_login_user` (`views.py:1613-1700`) invalidates the old session and makes a new one
@@ -59,21 +60,27 @@ Stack: Python, Pyramid, SQLAlchemy on PostgreSQL, Redis for sessions and rate li
 
 - Request (`views.py:886-970`): per-IP limit is charged before the user lookup; an unknown user
   gets the same page as a known one; an unverified address gets an explanatory email instead of a
-  link; staff-like accounts cannot reset by email at all (`models.py:300-310`,
-  `can_reset_password`) and get the same generic page.
+  link; staff-like accounts are not sent a reset link (`models.py:300-310`,
+  `can_reset_password`, checked at `views.py:948` when the link is requested and not again when
+  a link is used) and get the same generic page.
 - Token (`warehouse/email/__init__.py:237-250`): stateless, signed, holding `user.id`,
   `user.last_login`, `user.password_date`. Lifetime `token.password.max_age`, which falls
   back to `token.default.max_age` = 6 hours when unset (`services.py:1048-1051`,
   `config.py:463-468`). Each purpose has its own signing secret and uses its name as the salt.
 - Validation (`views.py:980-1050`): rejected if the user has logged in since
   (`last_login` moved) or the password has changed since (`password_date` moved). That is how
-  single use is achieved without a table.
+  reuse is prevented without a table. It is not atomic: two concurrent submissions of one link
+  can both pass the checks before either changes the password. The token is also not bound to an
+  email address, so a link that was sent to an address the user has since removed still works
+  until it expires.
 - After reset: `PasswordReset` event, "password changed" email, redirect to the login page
   (`views.py:1058-1076`). The user is **not** logged in, so 2FA is still demanded at the
   following login: reset does not bypass 2FA and does not ask for it either.
 - Other sessions die because each session stores the `password_date` it was created under and
   every request compares it with the user's current one
-  (`warehouse/accounts/security_policy.py:98-106`, `sessions.py:139-151`).
+  (`warehouse/accounts/security_policy.py:98-106`, `sessions.py:139-151`). A session with no
+  stored `password_date` (one created before this mechanism existed) is deliberately let through
+  (`sessions.py:146-149`).
 
 ## 4. Change password
 
@@ -86,7 +93,8 @@ Stack: Python, Pyramid, SQLAlchemy on PostgreSQL, Redis for sessions and rate li
   sessions fail the comparison in section 3 and are dropped.
 - Rehash on login: `verify_and_update`, with a special case for bcrypt's 72-byte limit
   (`services.py:272-296`).
-- A login whose password is in the breach corpus disables the password and forces a reset
+- A login with the account's correct password, if that password is in the breach corpus, disables
+  the password and forces a reset
   (`DisableReason.CompromisedPassword`, `models.py:66-69`; `accounts/forms.py:646-658`).
 
 ## 5. TOTP
@@ -95,8 +103,8 @@ Stack: Python, Pyramid, SQLAlchemy on PostgreSQL, Redis for sessions and rate li
 - Enrollment: the candidate secret lives in the session for 15 minutes and is reused across page
   loads so that a scanned QR code stays valid (`sessions.py:78`, `sessions.py:198-219`); it is
   written to the user row only after one valid code (`manage/views/__init__.py:674-726`).
-- Verification window: current step and one step either side. A code valid within ten steps
-  raises a distinct "your clock is out of sync" error (`otp.py:66-96`), which is a kind UX touch
+- Verification window: current step and one step either side. A code that is outside
+  that window but valid within ten steps raises a distinct "your clock is out of sync" error (`otp.py:66-96`), which is a kind UX touch
   and a small oracle.
 - Replay: only the single last accepted **value** is remembered (`services.py:551-554`). A code
   from the previous step is accepted again once a newer code has been used. Remembering the last
@@ -129,7 +137,8 @@ Stack: Python, Pyramid, SQLAlchemy on PostgreSQL, Redis for sessions and rate li
   distinct error.
 - Regeneration deletes all and issues 8 new ones; generation and regeneration need a
   re-authentication no older than **10 seconds** (`manage/views/__init__.py:937`, `:962`).
-- Users without codes get a reminder email after a TOTP login (`views.py:421-422`).
+- Users without codes get a reminder email after a TOTP login or a WebAuthn login
+  (`views.py:421-422`, `:511-512`).
 
 ## 8. Re-authentication
 
@@ -170,7 +179,10 @@ Best ideas:
 
 1. **Sessions carry the `password_date` they were created under**, and every request compares
    (section 3). One column gives "password change or reset logs out every other session" with no
-   session sweep and no race. With sessions already in PostgreSQL the same effect is a
+   session sweep. As Warehouse does it there is still a gap: the stamp is read when the session
+   is created (`views.py:1709-1712`), separately from the password check, so a login that
+   verified the old password just before a change can be stamped with the new date. The stamp
+   must be the one that belonged to the password which was verified. With sessions already in PostgreSQL the same effect is a
    `DELETE ... WHERE user_id = ... AND id <> current`, but the comparison is a good invariant to
    keep as a backstop.
 2. **Phishable versus non-phishable methods**, with an emailed confirmation for a phishable 2FA

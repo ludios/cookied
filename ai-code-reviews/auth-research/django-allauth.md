@@ -30,17 +30,19 @@ Django itself (not in the clone, so those claims are marked unverified). WebAuth
   Verification links are stateless by default (`EMAIL_CONFIRMATION_HMAC=True`,
   `signing.dumps(email_address.pk, salt)`, `models.py:198-218`); the legacy table stores a
   plain-text random key (`models.py:153-169`).
-- **Reset tokens / login codes / reset codes**: no table. Tokens are a stateless HMAC (Q3); codes
-  sit *in plain text in the server-side session* (`code_verification.py:38-60`).
+- **Reset tokens / login codes / reset codes**: no table. Tokens are a stateless HMAC (section 3);
+  codes sit *in plain text in the session* (`code_verification.py:38-60`), which is server-side only
+  because the docs rule out Django's signed-cookie session backend, whose data the client can read
+  (`docs/installation/quickstart.rst:218-221`); no code enforces this.
 - **Sessions**: Django sessions, plus the optional `usersessions_usersession(user, session_key
   unique, ip, user_agent, created_at, last_seen_at, data)` for "list/end my sessions"
   (`usersessions/models.py:101-125`).
-- **Audit log**: absent (only signals, Q10).
+- **Audit log**: absent (only signals, section 10).
 
 ## 2. Login state machine
 
-- **Pending login = a serialized `Login` object in the (server-side) session** under the key
-  `account_login` (`account/internal/stagekit.py:14,65-67`). It holds `user_pk`,
+- **Pending login = a serialized `Login` object in the session (server-side, see section 1)**
+  under the key `account_login` (`account/internal/stagekit.py:14,65-67`). It holds `user_pk`,
   `email_verification`, `signup`, `redirect_url`, `email`, `phone`, `signal_kwargs`,
   `initiated_at`, and a `state` dict (`account/models.py:287-309`). No password hash, so a password
   change during the window does not kill a pending login.
@@ -81,18 +83,21 @@ Django itself (not in the clone, so those claims are marked unverified). WebAuth
 ## 3. Forgot password / reset by email
 
 - **Token**: Django's `PasswordResetTokenGenerator`, i.e. HMAC(SECRET_KEY, pk, password hash,
-  last_login, timestamp) (unverified). allauth appends the sorted set of all the user's email
-  addresses (`account/forms.py:32-42`). The link is `{base36 pk}-{token}`
-  (`flows/password_reset.py:101-111`). It is not stored. The expiry is Django's
-  `PASSWORD_RESET_TIMEOUT` (default 3 days, unverified).
+  last_login, timestamp, the user's email field) (unverified). allauth appends the sorted set of all
+  the user's email addresses (`account/forms.py:32-42`). The link is `{uid}-{token}`
+  (`flows/password_reset.py:101-111`), where `uid` is the pk in base36 for an integer pk, in hex for
+  a UUID pk, and as `str(pk)` otherwise (`account/utils.py:257-269`). It is not stored. The expiry
+  is Django's `PASSWORD_RESET_TIMEOUT` (default 3 days, unverified).
 - **Single use / invalidation**: implicit, through the hashed inputs. The token dies on a password
   change (so after use), on *any* login (`last_login`), and on any change to the email set. Newer
   tokens do **not** invalidate older ones.
 - **Referer hygiene**: a valid key is moved from the URL into the session, followed by a redirect
   to `…/set-password/` (`views/_password_reset.py:139-149`).
 - **Enumeration**: `PREVENT_ENUMERATION=True` by default (`app_settings.py:44-45`). An unknown
-  address gets an "unknown account" email instead of an error (`password_reset.py:96-98`), so both
-  paths send one email synchronously (timing equality unverified). Limits: `20/m/ip,5/m/key(email)`
+  address gets one "unknown account" email instead of an error (`password_reset.py:96-98`), and a
+  known address gets one reset email per matching user (`password_reset.py:100-122`), so both paths
+  send one email synchronously unless several accounts share the address (timing equality
+  unverified). Limits: `20/m/ip,5/m/key(email)`
   on requests (`views/_password_reset.py:57-64`), `20/m/ip` on the key view.
 - **After the reset** (`password_reset.py:40-63`): the `login_failed` limits of all the user's
   addresses are cleared; a signal and a notification email (only if `EMAIL_NOTIFICATIONS`, default
@@ -171,8 +176,9 @@ Django itself (not in the clone, so those claims are marked unverified). WebAuth
   Passkey login extracts `userHandle` → user pk (`auth.py:159-168`), verifies against that user's
   credentials, then requires the UV flag (`forms.py:99-103`). The rate limit is `10/m/ip`, with no
   per-user limit by design: an attacker controls which user is named (`forms.py:90-97`,
-  `mfa/app_settings.py:36-40`). **The sign count, BE/BS flags and transports are neither stored
-  nor checked** (no references in `allauth/mfa`). Credential lookup parses every one of the user's
+  `mfa/app_settings.py:36-40`). **The sign count, BE/BS flags and transports are never updated or
+  checked** (no references in `allauth/mfa`); only their registration-time values survive, inside
+  the stored registration blob (`auth.py:214-218`). Credential lookup parses every one of the user's
   registration blobs (twice in `get_credentials`, `auth.py:115-118`).
 - **Passkey vs security key**: same table, same `type="webauthn"`. The only marker is the
   client-reported `clientExtensionResults.credProps.rk` (`auth.py:220-227`), which is used for
@@ -296,8 +302,10 @@ Django itself (not in the clone, so those claims are marked unverified). WebAuth
    IPv6 /64 truncation (`adapter.py:794-825`, `ratelimit.py:68-147`). Apply it consistently,
    unlike the MFA path.
 5. **A trust or derived-token fingerprint over the password hash and the authenticator set**
-   (`trust.py:21-36`). The reset token does the same with the email set (`forms.py:32-42`), so
-   tokens die automatically on any security change without bookkeeping.
+   (`trust.py:21-36`). The reset token does the same with the email set (`forms.py:32-42`). Each
+   token dies automatically, without bookkeeping, when one of its own inputs changes: the trust on a
+   password or authenticator change, the reset token on a password change, a login or an email-set
+   change. Neither covers every security change.
 6. **Recovery codes in one row with a used bitmask under `SELECT … FOR UPDATE`**
    (`recovery_codes/internal/auth.py:107-123`). This is compact and race-free. But store hashes,
    or encrypt the seed, rather than keeping a plain-text seed.
@@ -313,7 +321,8 @@ Django itself (not in the clone, so those claims are marked unverified). WebAuth
 - **WebAuthn bookkeeping is thin**:
   - The raw client JSON is stored and re-parsed on every use, with no credential-ID column or
     unique index.
-  - No sign count and no BE/BS flags.
+  - No maintained sign count and no maintained BE/BS flags (only their registration-time values,
+    inside the blob).
   - `user.id` is the database pk.
   - The RP ID comes from the Host header.
   - Passkeys and security keys are not distinguished server-side.
@@ -339,5 +348,5 @@ leans on Django: sessions, forms as validators, signals, the cache, `PasswordRes
 **Suitability as THE reference: 2/5.** The flow design (stage pipeline, authentication records,
 reauth) and its edge-case handling are excellent to copy as ideas, but the storage choices
 (plain-text JSON blobs, cache-only security state, minimal WebAuthn records) and the heavy Django
-coupling make it a poor thing to translate line by line into a small TypeScript + Postgres
+coupling make it a poor thing to translate line by line into cookied, a small TypeScript + Postgres
 library.

@@ -134,8 +134,8 @@ which is **disabled by default** (server/lib/src/server/mod.rs:148).
   (credupdatesession.rs:2232-2271, 2277-2320). Labels: unique, non-empty (2218-2230).
 - **Window**: current and previous step only (totp.rs:246-255).
 - **Replay prevention**: **absent**; no used step is remembered.
-- **Attempts**: after 3 failures, locked until the end of the current 30 s step
-  (softlock.rs:116-136).
+- **Attempts**: each of the first 2 failures locks for 1 s; from the 3rd failure on, the lock lasts
+  until the end of the current TOTP step (30 s by default) (softlock.rs:116-136).
 
 ## 6. WebAuthn
 
@@ -149,12 +149,14 @@ options:
 | userVerification | **required** | preferred | **required** |
 | attachment / hints | none / none | caller's choice / security-key | caller's choice / client-device, security-key |
 | credProtect | UV-required, not enforced | same | UV-required, enforced; plus minPinLength, hmac-secret |
-| backup-eligible (synced) | allowed; BE false→true allowed later | allowed; may not change | rejected |
+| backup-eligible (BE flag set, whatever BS says) | allowed; BE false→true allowed later | allowed; may not change | rejected |
 
 Sources: wrs:webauthn-rs/src/lib.rs:537-580, 840-913, 1142-1211 (registration); 677-697, 957-983,
 1251-1281 (authentication). All types: ES256, ES384, RS256 (wrs:webauthn-rs-proto/src/cose.rs:45-56);
 32-byte challenge (wrs:webauthn-rs-core/src/constants.rs:2); 300 s timeout; `user.id` = RP-supplied
-UUID.
+UUID. The table shows the defaults: the builder option `danger_set_user_presence_only_security_keys`
+makes `SecurityKey` use userVerification discouraged and no credProtect (lib.rs:383-385, 859-883,
+965-969).
 
 **Rationale in the docs**: for a passkey, "You *should* NOT pair this authentication with any other
 factor" (lib.rs:481-482); a security key with UV means "a total of three factors"
@@ -168,9 +170,10 @@ registration and enforces it later (wrs:webauthn-rs-core/src/core.rs:850-871).
 `update_credential(&AuthenticationResult)` and persist (wrs:webauthn-rs/src/interface.rs:79-100).
 
 **Verification** (core.rs): registration checks type, challenge, origin, cross-origin, rpIdHash,
-UP, UV (474-550), a requested algorithm (713-724), synced-credential rejection and BS-without-BE
-(726-737), and the exclude list (739-746). Authentication repeats the base checks, rejects a BE
-change except the allowed upgrade (878-888), and verifies the signature. Counter: if either value
+UP, UV (474-550), a requested algorithm (713-724), optional rejection of backup-eligible (BE)
+credentials and rejection of BS-without-BE (726-737), and the exclude list (739-746).
+Authentication repeats the base checks, rejects a BE change except the allowed upgrade (878-888),
+and verifies the signature. Counter: if either value
 is non-zero, it must strictly increase, else `CredentialPossibleCompromise` (1186-1205). Transports
 are stored and returned in `allowCredentials` (999-1006). `userHandle` is not checked
 (username-first).
@@ -180,7 +183,8 @@ are stored and returned in `allowCredentials` (999-1006). `userHandle` is not ch
 - **Enrollment**: only passkeys, and attested passkeys when account policy supplies a CA list
   (credupdatesession.rs:2477-2570, 2599-2649). There is no security-key enrollment path any more;
   security keys exist only in legacy `PasswordMfa` data. Passkeys and security keys are kept apart
-  by separate attributes and separate types; neither is discoverable.
+  by separate attributes and separate types. Neither is requested as discoverable (residentKey
+  `discouraged`, which an authenticator may ignore), and login never relies on discoverability.
 - **Options**: `user.id` = account uuid, name = spn (2500-2505). `excludeCredentials` is always
   `None` (`// TODO!!!`, account.rs:764-768), so one authenticator can be registered twice.
 - **Challenges**: registration state lives in the update session and is cleared on any finish
@@ -206,7 +210,9 @@ password+TOTP sessions.
 - **Format**: 8 codes (utils.rs:51-53), each 20 characters (~99 bits), stored plain; shown once at
   generation (credupdatesession.rs:2385-2409).
 - **Use**: only on `PasswordMfa` (credential/mod.rs:806-828); code first, then password
-  (authsession/mod.rs:703-780). Regeneration replaces the set and rotates the credential uuid.
+  (authsession/mod.rs:703-780). The code's removal is queued as soon as the code matches, so a
+  wrong or abandoned password step still spends it (709-718). Regeneration replaces the set and
+  rotates the credential uuid.
 - **Single use is not atomic**: removal is a delayed action (709-718; server.rs:2243-2262), and each
   auth session copies the codes at Init (340-357), so a code can be reused by an auth session
   started before removal lands, or on another replica (unverified, inferred).
@@ -272,7 +278,8 @@ password+TOTP sessions.
    construction.
 3. **Re-auth only with the credential that created the session**, as a short privilege window
    inside a long session.
-4. **Second factor before password**, so password guessing requires the second factor.
+4. **Second factor before password**, so password guessing requires the second factor (but spend a
+   recovery code only once the password also passes, unlike Kanidm, §7).
 5. **Staged credential edits committed atomically** after policy checks; a reset grants a
    time-limited credential-update session rather than a "new password" form.
 6. **webauthn-rs policy**: UV required; resident keys discouraged; store UV, BE, BS and the

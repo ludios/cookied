@@ -65,9 +65,10 @@ There is no separate partial-login object. One server-side `UserSession`
 (`internal/session/types_msgp.go:24-64`) holds `Username`, `FirstFactorAuthnTimestamp`,
 `SecondFactorAuthnTimestamp`, an AMR flag set, and per-ceremony slots (`WebAuthn`,
 `WebAuthnConditional`, `TOTP` pending enrollment, `PasswordResetUsername`, `Elevations`). The level
-is **derived** and never stored: knowledge AND possession means TwoFactor; either one alone means
-OneFactor (`internal/session/user_session.go:65-82`; categories in
-`internal/authorization/amr.go:123-130`).
+is **derived** and never stored: knowledge AND possession means TwoFactor, and so does a federated
+identity (a login through an external identity provider) plus possession; any one of knowledge, possession or a federated
+identity alone means OneFactor (`internal/session/user_session.go:65-82`; categories in
+`internal/authorization/amr.go:123-130`). The passkey special case is shown below.
 
 ```go
 case s.AuthenticationMethodRefs.FactorPossession() && s.AuthenticationMethodRefs.FactorKnowledge():
@@ -102,7 +103,11 @@ case passkey2FA && s.AuthenticationMethodRefs.WebAuthn && s.AuthenticationMethod
 - Finish (`identity_verification.go:164-296`): JWT verified (issuer, algorithm, iat);
   `FindIdentityVerification` rejects revoked, consumed or expired rows (`sql_provider.go:1211-1220`);
   action checked; session regenerated; row consumed by
-  `UPDATE ... WHERE jti=? AND consumed IS NULL` (`sql_provider_queries.go:72-75`). Single-use: yes.
+  `UPDATE ... WHERE jti=? AND consumed IS NULL`, which must change exactly one row
+  (`sql_provider_queries.go:72-75`, `sql_provider.go:1179-1187`). Single-use: yes, atomically. But
+  revocation and expiry are checked only by the earlier `FindIdentityVerification`, not in that
+  `UPDATE`, so a revoke that commits between the two does not stop the reset (the one-time-code and
+  recovery-code updates do require `revoked IS NULL`, `sql_provider_queries.go:108-111`, `144-147`).
 - Not invalidated by a newer token, a password change, or a login.
 - The token becomes `PasswordResetUsername` in the session (`handler_reset_password.go:298-317`);
   `POST /api/reset-password` checks the policy, calls `UpdatePassword`, clears the flag, and emails
@@ -176,11 +181,13 @@ case passkey2FA && s.AuthenticationMethodRefs.WebAuthn && s.AuthenticationMethod
   ELSE ? END`, `sql_provider_queries.go:286-293`), `legacy` (rows migrated in V0012), `backup_eligible`,
   `backup_state`, `present`, `verified`, `discoverable` (credProps `rk`, else false:
   `internal/webauthn/util.go:23-43`), public key, attestation. `UpdateSignInInfo` refreshes only
-  the sign count and clone flag (`internal/model/webauthn.go:168-184`), so BS/UV/UP stay at their
-  registration values. A clone warning rejects the login (`handler_sign_webauthn.go:267`,
+  the last-use time, sign count and clone flag, and fills in an empty (legacy) attestation type or
+  RP ID (`internal/model/webauthn.go:168-184`), so BS/UV/UP stay at their registration values. A
+  clone warning rejects the login (`handler_sign_webauthn.go:267`,
   `handler_firstfactor_passkey.go:285`). BE can be prohibited by policy (`util.go:47-48`).
 - **Passkey vs security key**: same table, separated by the `discoverable` flag. A passkey login
-  (`/api/firstfactor/passkey`, only when `enable_passkey_login`) uses
+  (`/api/firstfactor/passkey`, only when `enable_passkey_login`, default false,
+  `internal/configuration/schema/webauthn.go:21`) uses
   `BeginDiscoverableMediatedLogin` and finds the user by user handle; it loads only discoverable
   credentials unless `experimental_enable_passkey_upgrade` is set
   (`internal/handlers/webauthn.go:53-75`). A non-discoverable credential that succeeds there is
@@ -189,7 +196,7 @@ case passkey2FA && s.AuthenticationMethodRefs.WebAuthn && s.AuthenticationMethod
 - **A passkey counts as possession only** (`SetOneFactorPasskey`): the user must then type the
   password at `/api/secondfactor/password` (`handlers.go:342`) to reach two factors. TOTP after a
   passkey does **not** give two factors (possession + possession). Only with
-  `experimental_enable_passkey_uv_two_factors` does passkey + UV equal TwoFactor
+  `experimental_enable_passkey_uv_two_factors` (default false) does passkey + UV equal TwoFactor
   (`user_session.go:71`). The passkey login still applies the user ban
   (`handler_firstfactor_passkey.go:309`).
 - AMR "hardware/software" comes from the client-reported `authenticatorAttachment`, which is not
@@ -260,7 +267,10 @@ factor, but for an **emailed one-time code**:
   `x/time/rate` buckets per IPv4 address or IPv6 /64 (lines 384-394). `rate.Every(Period)` with
   burst = Requests (lines 306-307) means "N per period" is really a burst of N, then 1 per period.
   Not persistent, not shared between replicas. Applied to reset, TOTP, recovery codes,
-  password-as-second-factor, Duo and elevation; not to `/api/firstfactor`.
+  password-as-second-factor, Duo, elevation and external-identity login; not to any
+  `/api/firstfactor*` route (password login, re-authentication, passkey login) nor to the WebAuthn
+  second factor (`internal/server/handlers.go:256-387`). Of the routes without a bucket, only the
+  three first-factor POST routes run the regulator's `BanCheck`.
 - **Timing padding** (`internal/middlewares/timing_attack_delay.go`): every response is delayed to
   max(moving average of the last 10 *successful* durations, 250 ms) + 0-85 ms jitter
   (lines 43-52, 171-172). It is used for password login (seed 1 s, `handlers.go:254-257`) and reset
@@ -286,26 +296,31 @@ factor, but for an **emailed one-time code**:
 
 1. Derive the authentication level from factor *categories* (knowledge, possession) recorded as
    AMR flags, instead of storing a level (`user_session.go:65-82`). This makes passkey + password
-   two factors and passkey + TOTP not, with no special cases, and gives RFC 8176 `amr` for free.
+   two factors and passkey + TOTP not, with only two special cases (federated identity + possession,
+   and the experimental passkey + UV flag), and gives RFC 8176 `amr` for free.
 2. AES-GCM column encryption with AAD `table:column:row`, per-purpose random HMAC keys stored
    encrypted under one master key, and a check-value row that detects a wrong key
-   (`encryption_aad.go`, `sql_provider_encryption.go:707-736`). For us: TOTP secrets with row-bound
-   AAD; recovery and one-time codes as keyed HMACs (high entropy, so no argon2 needed).
+   (`encryption_aad.go`, `sql_provider_encryption.go:707-736`). For cookied: TOTP secrets with
+   row-bound AAD; recovery codes as keyed HMACs (high entropy, about 157 bits, so no argon2 needed);
+   short one-time codes (8 characters, about 39 bits) as keyed HMACs too, which rely on the secret
+   HMAC key, the 5-minute expiry and online attempt limits instead of on their entropy.
 3. Single-use rows with timestamped `consumed_*` / `revoked_*` columns (time + IP) and an atomic
-   `UPDATE ... WHERE consumed IS NULL AND revoked IS NULL` that must affect exactly one row. Use it
-   for reset tokens, one-time codes and recovery codes; put a **revoke link** in every email.
+   `UPDATE ... WHERE consumed IS NULL AND revoked IS NULL` that must affect exactly one row (Authelia
+   does this for one-time codes and recovery codes; its reset-token `UPDATE` checks only `consumed`,
+   section 3). For cookied, use it for reset tokens, one-time codes and recovery codes, with the
+   expiry check in the same `WHERE`; put a **revoke link** in every email.
 4. Recovery-code regeneration as one transaction under a per-user lock row; plaintext returned once;
    email on generation and on each use.
 5. TOTP: pending secret kept server-side with a 10-minute expiry until a confirming code arrives; the
    enrollment code's step goes into the replay history; a UNIQUE index makes replay checks race-safe.
 6. Response padding to the moving average of successful durations plus jitter, for login and
-   reset start; it complements our decoy hash.
+   reset start; it complements cookied's decoy hash.
 
 **(b) Weak, bug-prone, or not to copy**
 
 - Email alone takes over a 2FA account by default (section 8): 2FA management is guarded only by
   email possession, TOTP registration silently overwrites, and `require_second_factor` is false.
-  Our re-authentication should require the strongest enrolled factor.
+  cookied's re-authentication should require the strongest enrolled factor.
 - No session revocation on password change or reset, although per-user session lookup exists.
 - The regulator ignores second-factor and change-password failures; per-account 2FA attempts are
   unlimited across IPs; buckets are in-memory. Meanwhile the per-user ban is a cheap, indefinite

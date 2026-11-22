@@ -5,15 +5,15 @@ Claude Opus 5.5 subagent, for the survey in [README.md](README.md). Paths are re
 clone (`~/cloned/better-auth`). Claims marked "(unverified)" come from documentation or inference
 instead of code that was read.
 
-Stack: TypeScript (version 1.7.27). It uses its own router, `better-call`, and a database-agnostic
-adapter layer (Kysely, Drizzle, Prisma, Mongo, memory), plus an optional key-value "secondary
+Stack: TypeScript; Better Auth version 1.7.27 (`packages/better-auth/package.json`). It uses its
+own router, `better-call`, and a database-agnostic adapter layer (Kysely, Drizzle, Prisma, Mongo, memory), plus an optional key-value "secondary
 storage". Abbreviations: `BA/` = `packages/better-auth/src/`, `CORE/` = `packages/core/src/`,
 `PK/` = `packages/passkey/src/`, `2FA/` = `BA/plugins/two-factor/`.
 
 ## 1. Data model
 
 The schema is declared in TypeScript and is portable across databases (`CORE/db/get-tables.ts`):
-string ids, and only unique, index and foreign-key constraints (no CHECKs).
+string ids by default, and only unique, index and foreign-key constraints (no CHECKs).
 
 - **Password**: stored in `account.password`, on the row with `providerId = "credential"`
   (get-tables.ts:319-323; BA/api/routes/sign-in.ts:543-546). Hashed with scrypt from the external
@@ -29,8 +29,9 @@ string ids, and only unique, index and foreign-key constraints (no CHECKs).
   value, expiresAt)` (get-tables.ts:90-125). It holds reset tokens, 2FA challenges and their
   counters, trust-device records, 2FA OTPs, passkey challenges, and even locks. **`identifier` is
   plain by default**; with `storeIdentifier: "hashed"` it becomes SHA-256
-  (BA/db/verification-token-storage.ts:13-26). `value` is always plain; for example, 2FA OTP codes
-  are stored plain by default (2FA/otp/index.ts:111-129).
+  (BA/db/verification-token-storage.ts:13-26). `value` is stored exactly as each caller passes it,
+  with no hashing by the table; for example, 2FA OTP codes are stored plain by default, and hashed
+  or encrypted only with the `storeOTP` option (2FA/otp/index.ts:111-129).
 - **TOTP secret and recovery codes**: `twoFactor(secret, backupCodes, userId FK + index (not
   unique), verified, failedVerificationCount, lockedUntil)` plus `user.twoFactorEnabled`
   (2FA/schema.ts:3-58). Both are **encrypted** with XChaCha20-Poly1305. The key is
@@ -94,7 +95,10 @@ string ids, and only unique, index and foreign-key constraints (no CHECKs).
 - **Reset**: the token is first looked up without being consumed (a rejection by HIBP keeps the
   link usable). Then one transaction consumes it, so only one request can win. The same
   transaction optionally deletes the user's sessions and updates or creates the password
-  (password.ts:290-314; BA/utils/password.ts:40-63).
+  (password.ts:290-314; BA/utils/password.ts:40-63). Exceptions, documented at
+  BA/utils/password.ts:24-39: a token held only in secondary storage is spent by `getAndDelete`
+  even if a later step fails; sessions in secondary storage are removed only after the commit; and
+  an adapter without transactions runs the steps one after another, with no rollback.
 - **Sessions: `revokeSessionsOnPasswordReset` defaults to false**
   (CORE/types/init-options.ts:887-889), so by default an attacker's sessions survive a reset.
 - **Other invalidation: none.** A newer token, a login, a password change or an email change
@@ -248,8 +252,11 @@ string ids, and only unique, index and foreign-key constraints (no CHECKs).
 - **Plain session tokens, used as both the lookup key and the bearer credential.** They are
   returned in the sign-in JSON (sign-in.ts:645). `/list-sessions` also returns every session's
   token, because the `token` field lacks `returned: false` (get-tables.ts:140-145), and
-  `/revoke-session` takes a raw token (session.ts:682-690). So one session can harvest the bearer
-  tokens of all the others. The survey library's id + hashed secret design is better.
+  `/revoke-session` takes a raw token (session.ts:682-690). So one session can harvest the raw
+  tokens of all the others. A raw token works as a bearer credential wherever the bearer plugin is
+  installed, as that plugin accepts unsigned tokens unless `requireSignature` is set
+  (BA/plugins/bearer/index.ts:73-84); the cookie path also needs the token's HMAC signature
+  (BA/cookies/index.ts:371-380). cookied's id + hashed secret design is better.
 - **Single-use secrets stored plain**: reset, 2FA, trust-device and passkey identifiers are plain by
   default, and hashing them is opt-in.
 - **2FA as an after-hook that deletes a session it had just created** (index.ts:596-609). This has
@@ -295,9 +302,10 @@ string ids, and only unique, index and foreign-key constraints (no CHECKs).
 
   Most of these come from its flexibility: plugins, hooks, the cookie cache, and portable storage.
 - **Depend, translate, or borrow?** Borrow ideas only.
-  - Depending on it would bring its schema (string ids, a generic key-value table), its migrations
-    and its weak defaults. None of that fits a PostgreSQL-only, SQL-first library with invariants
-    in the database.
+  - Depending on it would bring its schema (string ids by default, although serial ids and renamed
+    tables and columns are options, CORE/types/init-options.ts:238-242, 454-462; a generic key-value
+    table; its own account and token layout), its migrations and its weak defaults. None of that
+    fits cookied, a PostgreSQL-only, SQL-first library with invariants in the database.
   - Translating it would copy its structural mistakes: plain tokens, 2FA in a hook, and invariants
     held by locks.
 - **Score: 2/5.** It is a good catalogue of edge cases and regression tests, but its architecture is

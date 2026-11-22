@@ -102,8 +102,10 @@ any password check (sessions_controller.rb:226-233).
   already sent to the old address works for up to 3 hours after the change. Conversely,
   requesting a reset cancels any pending email change (password_resettable.rb:20-25), which
   defeats an email change started by a session hijacker.
-- **Enumeration:** `passwords#create` always returns 202 and sends mail with `deliver_later`, so
-  SMTP time is not observable (passwords_controller.rb:31-40).
+- **Enumeration:** `passwords#create` returns 202 for every nonblank email (a blank one gets 422)
+  and sends mail with `deliver_later`, so SMTP time is not observable (passwords_controller.rb:8,
+  31-40, 88-94). A known email still costs a synchronous `UPDATE` and a job enqueue that an
+  unknown one skips (timing difference unmeasured).
 - **The token leaves the URL:** the first GET validates the token without consuming it, signs out
   any different logged-in user, calls `reset_session`, and stores the token in the session
   (passwords_controller.rb:96-107). Each later step re-validates the session copy (:109-115).
@@ -205,7 +207,7 @@ Deleting the last MFA device silently sets `mfa_level` to `disabled` and wipes t
    password** (api/v1/webauthn_verifications_controller.rb:39-58), creates the user's single row
    with `path_token = SecureRandom.base58(16)`, valid for 2 minutes (user_webauthn_methods.rb:45-51).
 2. Any browser can open `/webauthn_verification/:token` without being logged in. The page says
-   "authenticating as <name>" and runs a `get` ceremony with an allow-list
+   `authenticating as <name>` and runs a `get` ceremony with an allow-list
    (webauthn_verifications_controller.rb:13-18).
 3. On success the server creates a 2-minute `otp` (base58(16)), expires the path token, and
    redirects to `http://localhost:<port>?code=<otp>`; the CLI can also poll `status`, which
@@ -321,8 +323,9 @@ created. **Absent:** password changed, new login, MFA level changed, recovery co
 
 **(b) Weak, or not to copy**
 - **One plaintext remember token per user:** each login ends the user's other sessions, there is
-  no session list, and a DB read suffices to hijack a session. The library's current hashed
-  per-session secrets are better.
+  no session list, and a DB read plus the Rails `secret_key_base` (which signs the cookie,
+  clearance.rb:14, 28) suffices to hijack a session. cookied's current hashed per-session secrets
+  are better.
 - **All pending state in a client-side cookie** (MFA-pending state, WebAuthn challenges without
   expiry, TOTP seeds, plaintext recovery codes, reset tokens): none of it is revocable
   server-side, and "delete on failure" is advisory.
@@ -345,5 +348,5 @@ created. **Absent:** password changed, new login, MFA level changed, recovery co
 - **Entanglement:** heavy; the flow is made of `before_action` chains, the Rails cookie session,
   ActiveRecord callbacks, and rack-attack route recognition.
 - **Score: 2/5.** It has several excellent flow-level ideas (a), but its session and
-  pending-state storage, WebAuthn policy, and TOTP handling are exactly what a small TypeScript +
-  PostgreSQL library should do differently. Take its ideas; do not translate it.
+  pending-state storage, WebAuthn policy, and TOTP handling are exactly what cookied, a small
+  TypeScript + PostgreSQL library, should do differently. Take its ideas; do not translate it.

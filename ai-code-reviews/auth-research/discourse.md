@@ -53,8 +53,9 @@ so `_t` cannot be fixated. The Rails session (holding `server_session_id`) is re
 (session_controller.rb:835), not on login. Nothing rotates on a privilege change.
 
 Cookie `_t`: Rails encrypted cookie with `{token, user_id, username, trust_level, issued_at}`, HttpOnly,
-Secure if `force_https`, SameSite=Lax, persistent for `maximum_session_age` (default 60 days)
-(default_current_user_provider.rb:327-347, 514-523; config/site_settings.yml:1021-1027).
+Secure if `force_https`, SameSite from the hidden setting `same_site_cookies` (default Lax), persistent
+(if `persistent_sessions`, default true) for `maximum_session_age` (default 60 days)
+(default_current_user_provider.rb:327-347, 514-523; config/site_settings.yml:1021-1027, 3134-3143).
 
 ### The rotating session token scheme
 
@@ -97,14 +98,17 @@ IP in `user_auth_token_logs`; if not, it logs `suspicious` and emails the user (
   change do not**: lib/email_updater.rb never expires tokens, and `EmailToken.confirm` writes `token.email`
   back as the primary email (email_token.rb:58-63). So after an email change, a live reset link sent to the
   *old* address works and switches the primary email back (from reading; not tested).
-- Single use, bound to the browser: GET uses `confirmable` (no consumption) and stores `password-<token> →
-  user_id` in the server session; PUT calls `EmailToken.confirm` (consumes, and activates the account).
-  Retries after a validation error work only from a server session that already opened the link
-  (users_controller.rb:2205-2229).
+- Single use, but only sequentially: GET uses `confirmable` (no consumption) and stores `password-<token> →
+  user_id` in the server session; PUT calls `EmailToken.confirm` (consumes, and activates the account),
+  which works from any browser, even one that never opened the link. Retries after a validation error
+  work only from a server session holding that entry, i.e. one that ran the GET or the first PUT
+  (users_controller.rb:2205-2229). `confirm` selects the unconfirmed token, then updates it without a lock
+  or an `unconfirmed` predicate, so two concurrent PUTs can both succeed (email_token.rb:51-56).
 - **The reset page demands the second factor** (TOTP, backup code or security key). Success is remembered as
   `second-factor-<token>` so a retry after a rejected password burns no second TOTP step
-  (users_controller.rb:964-985). Passkey-only users get no 2FA check (second_factor_manager.rb:88-94).
-  2FA stays enabled.
+  (users_controller.rb:964-985). The check runs after `EmailToken.confirm` has already consumed the token,
+  written its email as primary and activated the account (lines 959-967), so a failed second factor does
+  not undo those. Passkey-only users get no 2FA check (second_factor_manager.rb:88-94). 2FA stays enabled.
 - Afterwards: all sessions destroyed, CSRF token reset, `change_password` history row, user **logged in**
   (users_controller.rb:994-1017, 1071-1083). Bug: sessions are destroyed *before* `@user.save` validates the
   password (line 998), so a rejected password still logs out everywhere.
@@ -133,8 +137,8 @@ compared with `!=` (line 35).
   the row is created only after a code verifies (users_controller.rb:1705-1718, 1829-1855). The staged
   secret is not deleted, and enrollment verifies without `after:`, so the enrollment code works once more at login.
 - Window ±30 s, i.e. 3 steps (second_factor_manager.rb:4, 46-53).
-- Replay: per-row `last_used`, checked with `after:`, storing the **matched step** rather than now, so a
-  code accepted early through drift cannot be reused (lines 44-59). Not atomic under concurrency.
+- Replay: per-row `last_used`, checked with `after:`, storing the **later of now and the matched step**, so
+  a code accepted early through drift cannot be reused (lines 44-59). Not atomic under concurrency.
 - Limits: 6/min per IP and per username (application_controller.rb:654-662). No longer window, no lockout:
   with the password, 8 640 guesses/day, about 2.6 %/day success.
 - Disabling one TOTP keeps its secret (`enabled=false`, users_controller.rb:1886-1895).
@@ -161,9 +165,10 @@ compared with `!=` (line 35).
   `userHandle` = `secure_identifier`, type, challenge, origin, rpIdHash, UP, UV **only for stored passkeys**,
   signature (authentication_service.rb:23-109). Omitted: sign count, BE/BS, extensions, topOrigin.
 - **Passkey vs security key**: same table, `factor_type` column; UV policy follows the stored type, not the
-  client. **Passkey login skips the second factor** (session_controller.rb:430-458). Passkeys may satisfy
-  step-up 2FA if `allow_passkeys_for_2fa` (default false), never login or reset 2FA
-  (second_factor_manager.rb:81-94).
+  client. **Passkey login skips the second factor** (session_controller.rb:430-458). With
+  `allow_passkeys_for_2fa` (default false), the shared server check accepts a passkey as the second factor
+  everywhere it runs (login, email login, reset, step-up), but only the step-up page offers one in the UI
+  (second_factor_manager.rb:81-94, 156-161, 172-184).
 - Conditional UI: yes (frontend/discourse/app/lib/webauthn.js:119-154).
 - 50 keys per user; deleting the last passkey is refused without a password or OAuth account
   (users_controller.rb:1790-1804). `passkey_login` is not rate-limited.
@@ -227,7 +232,8 @@ exhaust a user's reset quota (6/day). No timing equalization: an unknown user re
    multi-factor, last-credential deletion guard.
 5. **No partial-login state**: password and second factor verified together; nothing to bind or expire,
    at the cost of one password hash per 2FA attempt (fine with a bounded argon2 queue).
-6. TOTP staged outside the database until verified; the replay guard stores the matched step.
+6. TOTP staged outside the database until verified; the replay guard stores the later of now and the
+   matched step.
 
 **(b) Weak, or not to copy**
 
@@ -235,9 +241,11 @@ exhaust a user's reset quota (6/day). No timing equalization: an unknown user re
 - Login timing oracle; no per-account password limit; 2FA limited per minute only.
 - WebAuthn: no sign count/BE/BS/transports/AAGUID stored; registration challenge reusable; one challenge
   slot for all ceremonies.
-- Recovery codes cost N PBKDF2 runs per attempt; non-atomic consumption of codes and TOTP steps.
-- Trusted session: password-only re-auth, keyed by the Rails session, 5-minute new-account bypass; email
-  change needs no re-auth and does not expire reset tokens, and confirming one rewrites the primary email.
+- Recovery codes cost N PBKDF2 runs per attempt; non-atomic consumption of recovery codes, email tokens
+  and TOTP steps.
+- Trusted session: re-auth by password or passkey only (not TOTP or security key), keyed by the Rails
+  session, 5-minute new-account bypass; email change needs no re-auth and does not expire reset tokens, and
+  confirming one rewrites the primary email, even if the second factor then fails.
 - `enforce_second_factor` only redirects HTML GETs; JSON/XHR are exempt (application_controller.rb:913-937).
 - Sessions destroyed before password validation on reset; plaintext TOTP secrets kept after disabling.
 

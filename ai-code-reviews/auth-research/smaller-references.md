@@ -8,8 +8,9 @@ names its clone under `~/cloned/` and the commit that was read; paths are relati
 Clone `example-sveltekit-email-password-webauthn`, commit `c3811a6` (2024-10-08), archived
 upstream. https://github.com/lucia-auth/example-sveltekit-email-password-webauthn
 
-By the author of Lucia, Oslo and The Copenhagen Book. It is the only reference on cookied's exact
-stack (SvelteKit form actions, plain SQL, no ORM), and it is small: about 1,000 lines in
+By the author of Lucia, Oslo and The Copenhagen Book. It is the only reference that shares
+cookied's approach (SvelteKit form actions, plain SQL, no ORM), although on SQLite
+(`better-sqlite3`, synchronous queries) instead of PostgreSQL, and it is small: about 1,000 lines in
 `src/lib/server/` and about 25 route files. It is a teaching example, not a hardened product.
 
 Schema (`setup.sql`), which is the most useful part:
@@ -27,7 +28,8 @@ Schema (`setup.sql`), which is the most useful part:
 - `totp_credential(user_id UNIQUE, key)`, with the key encrypted by AES-128-GCM under one
   environment key (`src/lib/server/encryption.ts`).
 - `user.recovery_code`: **one** recovery code per user, stored encrypted (not hashed), which when
-  used deletes every second factor and marks all sessions as not two-factor-verified
+  used is replaced by a new code (a conditional update), deletes every second factor, and marks
+  all sessions as not two-factor-verified
   (`src/lib/server/2fa.ts:10-49`).
 - `password_reset_session(id = hash of a cookie token, user_id, email, code, expires_at,
   email_verified, two_factor_verified)`: 10-minute lifetime
@@ -48,8 +50,8 @@ Flow design worth noting:
   reset session's `two_factor_verified` (`src/routes/reset-password/+page.server.ts:45-77`).
   So a reset never bypasses the second factor, and the reset is bound to the browser that asked
   for it.
-- Password change in settings: current password, HaveIBeenPwned check, delete all sessions,
-  create a new one (`src/routes/settings/+page.server.ts:105-129`).
+- Password change in settings: a session that has passed the second factor (if one is
+  enrolled), the current password, HaveIBeenPwned check, delete all sessions, create a new one (`src/routes/settings/+page.server.ts:105-129`).
 - Rate limiting primitives in 146 lines (`src/lib/server/rate-limit.ts`): a refilling token
   bucket, an expiring token bucket, and a `Throttler` with a per-user escalating delay
   (`[0, 1, 2, 4, 8, 16, 30, 60, 180, 300]` seconds) that is reset on success. All in memory.
@@ -65,7 +67,8 @@ Weaknesses (do not copy):
 - No signature-counter handling, no backup-eligible/backup-state flags, no transports stored.
 - No TOTP replay protection; the login route tells "Account does not exist" apart from "Invalid
   password".
-- `@oslojs/webauthn` only parses; the application performs every check itself (relying-party id
+- `@oslojs/webauthn` parses, and offers a few helpers (comparing the relying-party id hash,
+  assembling the signed message); the application calls each check itself (relying-party id
   hash, flags, type, challenge, origin, signature per algorithm). Those roughly 100 lines are
   repeated in eight route files.
 
@@ -78,14 +81,15 @@ A short guideline (about 10,000 words), not code. The rules that bear on the pla
 - Server-side tokens: at least 112 bits of entropy; store reset tokens as SHA-256; **a single-use
   token must be fetched and deleted atomically** (`pages/server-side-tokens.md`).
 - Password reset (`pages/password-reset.md`): link valid about 1 hour (24 at most); a new request
-  invalidates older tokens; delete on use; **invalidate all sessions on reset**; a reset may mark
+  invalidates older tokens, or re-sends the one that is still valid; delete on use; **invalidate all sessions on reset**; a reset may mark
   the email as verified; `Referrer-Policy: strict-origin` on any URL that carries a token; **if
   the user has a second factor, demand it before accepting the new password**; strict limits on
   anything that sends email.
 - MFA (`pages/mfa.md`): TOTP = SHA-1, 160-bit key, 6 digits, 30 s; encrypting the key at rest is
   optional and only helps against database-only leaks; throttle, for example a 15 to 60 minute
   block after 5 consecutive failures; recovery codes may be as short as 40 bits if throttled, and
-  should be hashed unless they can be stored securely.
+  such short codes should be hashed with a password-hashing algorithm unless they can be stored
+  securely.
 - Sessions (`pages/sessions.md`): long-lived sessions plus **sudo mode** for security-critical
   actions are an accepted alternative to short sessions.
 
@@ -99,10 +103,11 @@ design, which has been reviewed by many people.
 - **One `users_tokens` table** for sessions and for emailed tokens: `token`, `context`
   (`"session"`, `"login"`, `"change:<old email>"`), `sent_to`, `authenticated_at`, `inserted_at`
   (`schema_token.ex.eex:17-25`).
-- Emailed tokens: 32 random bytes; the email gets the token, the table gets its SHA-256; a token
-  is valid only while **`sent_to` still equals the user's current email** and within its age
-  limit (15 minutes for a login link, 7 days for an email change)
-  (`schema_token.ex.eex:68-122`).
+- Emailed tokens: 32 random bytes; the email gets the token, the table gets its SHA-256. A login
+  link is valid for 15 minutes and only while **`sent_to` still equals the user's current
+  email**. An email-change token is valid for 7 days; its `context` is `"change:<the address
+  that was current when it was requested>"`, which binds it to that address, and its `sent_to`
+  is the proposed new address (`schema_token.ex.eex:68-122`).
 - Current versions have **no password-reset flow at all**: a forgotten password is handled by an
   emailed login link ("magic link") followed by setting a new password in settings under sudo
   mode. That removes one whole flow.
@@ -125,7 +130,8 @@ shape check, not as a reference:
   expires_at, used_at)` and a `consume_token` function that is one
   `UPDATE ... SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
   RETURNING user_id` (`authn/src/functions/030_tokens.sql:53-105`): atomic single use in one
-  statement.
+  statement. (Abbreviated here: the real statement also matches the token type and namespace and
+  requires an enabled user.)
 - A single polymorphic `authn.credentials(credential_type IN ('totp','recovery_code','webauthn'),
   lookup_key, secret_data, sign_count, consumed_at, ...)` table
   (`authn/src/schema/001_tables.sql:106-134`). The polymorphism buys little and loses the
@@ -136,21 +142,28 @@ shape check, not as a reference:
 
 - **`@simplewebauthn/server`** (clone `SimpleWebAuthn`, commit `01d1a64`, 2026-11-06, version
   14.1.0; same author as `py_webauthn`, which Warehouse uses). `verifyRegistrationResponse` and
-  `verifyAuthenticationResponse` perform the whole ceremony check and return what should be
-  stored: credential id, public key, counter and transports (the `WebAuthnCredential` type,
+  `verifyAuthenticationResponse` check one response against the challenge, origin and
+  relying-party id that the application passes in (the relying-party id is optional at
+  registration, so pass it), the flags, and the signature. They do not decide which account a
+  credential belongs to: the application looks the credential up by its id, hands its stored
+  public key and counter to the verifier, and for a usernameless login must itself check that
+  the returned user handle belongs to the credential's owner. Registration returns what should
+  be stored: credential id, public key, counter and transports (the `WebAuthnCredential` type,
   `packages/server/src/types/index.ts:186-193`), plus `userVerified`, `credentialDeviceType`
   (single-device or multi-device, from the backup-eligible flag), `credentialBackedUp` and AAGUID
-  (`packages/server/src/registration/verifyRegistrationResponse.ts:344-363`,
-  `packages/server/src/authentication/verifyAuthenticationResponse.ts:334-346`).
+  (`packages/server/src/registration/verifyRegistrationResponse.ts:344-363`). Authentication
+  returns the credential id, the new counter, `userVerified`, `credentialDeviceType` and
+  `credentialBackedUp`
+  (`packages/server/src/authentication/verifyAuthenticationResponse.ts:334-346`).
   `requireUserVerification` defaults to `true` (`verifyAuthenticationResponse.ts:65`); a counter
   that does not increase is an error unless both the stored and the new counter are 0 (`:267-277`).
   Cost: about ten dependencies (`@peculiar/asn1-*`, `@peculiar/x509`, `tiny-cbor`,
   `reflect-metadata`), nearly all for attestation formats, which a site that asks for
   `attestation: "none"` does not need.
-- **`@oslojs/webauthn`** (clone `oslo-webauthn`, last commit 2024-09-22): parsers only, zero
-  dependencies beyond other Oslo packages; the application writes every check (see the Lucia
-  example above). Apparently no longer developed.
-- **`@oslojs/otp`** (clone `oslo-otp`, 153 lines including HOTP): TOTP is small enough to write
+- **`@oslojs/webauthn`** (clone `oslo-webauthn`, commit `c18f664`, 2024-09-22): parsers and a
+  few helpers, zero dependencies beyond other Oslo packages; the application calls every check
+  (see the Lucia example above). Apparently no longer developed.
+- **`@oslojs/otp`** (clone `oslo-otp`, commit `deaad77`, 2025-11-12; 153 lines including HOTP): TOTP is small enough to write
   on `node:crypto` (HMAC-SHA-1 over an 8-byte counter, dynamic truncation) and test against the
   RFC 6238 vectors, which avoids a dependency and makes it natural to return **which time-step
   matched**, as replay protection needs.
