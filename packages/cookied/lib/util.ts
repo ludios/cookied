@@ -59,7 +59,9 @@ export function dbg<T>(obj: T): T {
  *
  * DATABASE_URI is a "postgres:" or "postgresql:" URI, which postgres.js parses as
  * libpq does. Its `host` query parameter may name the directory containing a socket,
- * as in pg_tmp's "postgresql:///test?host=%2Ftmp%2Fephemeralpg.Xha6ii".
+ * as in pg_tmp's "postgresql:///test?host=%2Ftmp%2Fephemeralpg.Xha6ii". It must name
+ * a database, in its path or in its `dbname` query parameter; postgres.js prefers the
+ * `dbname` query parameter when both are present.
  *
  * Idle connections don't keep the process alive (by the `unref_sockets` option of the
  * ludios/postgres fork of postgres.js), so a server can exit by itself after it stops
@@ -83,8 +85,9 @@ export function default_sql(): Sql {
 	if (url.protocol !== "postgresql:" && url.protocol !== "postgres:") {
 		throw new Error(`DATABASE_URI: protocol must be "postgresql:" or "postgres:"`);
 	}
-	// Without this check, postgres.js would connect to the database named after the user
-	if (url.pathname.length < 2) {
+	// Without this check, postgres.js would connect to the database that PGDATABASE names,
+	// or else to the database named after the user
+	if (url.pathname.length < 2 && !url.searchParams.get("dbname")) {
 		throw new Error(`DATABASE_URI: missing database name; should be e.g. "postgres://user:pass@host/database"`);
 	}
 	// A pg_tmp database shuts down after nothing has been connected to it for a minute.

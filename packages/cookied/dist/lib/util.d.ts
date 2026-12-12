@@ -23,7 +23,9 @@ export declare function dbg<T>(obj: T): T;
  *
  * DATABASE_URI is a "postgres:" or "postgresql:" URI, which postgres.js parses as
  * libpq does. Its `host` query parameter may name the directory containing a socket,
- * as in pg_tmp's "postgresql:///test?host=%2Ftmp%2Fephemeralpg.Xha6ii".
+ * as in pg_tmp's "postgresql:///test?host=%2Ftmp%2Fephemeralpg.Xha6ii". It must name
+ * a database, in its path or in its `dbname` query parameter; postgres.js prefers the
+ * `dbname` query parameter when both are present.
  *
  * Idle connections don't keep the process alive (by the `unref_sockets` option of the
  * ludios/postgres fork of postgres.js), so a server can exit by itself after it stops
