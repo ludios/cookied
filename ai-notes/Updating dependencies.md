@@ -2,7 +2,7 @@
 
 Learned while updating everything on 2026-12-12 (commits `61a6b192b784` through `8ed4c6dd08dd`).
 
-- Commit one package per commit, as `Update NAME to VERSION`. A lockfile-only change says so: `... in pnpm-lock.yaml`.
+- Commit one package per commit, as `Update NAME to VERSION`. An update of a package that no manifest names (a transitive dependency, or an auto-installed peer) says so: `... in pnpm-lock.yaml`. An update of postgres is `Update postgres to ludios/postgres@SHA12`, and its body summarizes the fork's changes that affect cookied's pool (reviewers ask for this).
 - `vitest` is pinned to an exact version (`"5.1.2"`, not `"^5.1.2"`) and has been since the suite moved to vitest; update it with `pnpm add -D -E`.
 - cookied takes `@logtape/logtape` as a peer, which pnpm installs automatically, so updating the demo's copy leaves cookied's copy behind. Follow it with `pnpm --filter cookied update @logtape/logtape`.
 - `pnpm -r update` also raises the lower bound of cookied's peer ranges (e.g. `^2.2.1` to `^2.4.3`). Don't commit that: it narrows what cookied's users may install. Restore `packages/cookied/package.json`, then run `pnpm install`.
