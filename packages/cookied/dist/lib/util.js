@@ -61,7 +61,7 @@ export function dbg(obj) {
  * sent on a connection, behind a stuck one, isn't limited by this (statement_timeout can
  * limit it). A queue_timeout in DATABASE_URI or in PGQUEUE_TIMEOUT takes the place of the 10.
  *
- * @returns the pool, of at most 20 connections; `end()` it to close its connections
+ * @returns the pool, of at most 50 connections; `end()` it to close its connections
  */
 export function default_sql() {
     const database_uri = env("DATABASE_URI");
