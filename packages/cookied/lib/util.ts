@@ -88,7 +88,7 @@ export function default_sql(): Sql {
 	// postgres.js's default lifetime of 30 to 60 minutes.
 	const via_socket = url.searchParams.get("host")?.startsWith("/") ?? false;
 	return postgres(database_uri, {
-		max:           20,
+		max:           50,
 		max_lifetime:  via_socket ? null : undefined,
 		queue_timeout: 10,
 		unref_sockets: true,
