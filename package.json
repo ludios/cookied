@@ -10,6 +10,6 @@
 	"devDependencies": {
 		"@logtape/lint": "^2.4.3",
 		"@types/node": "^26.6.12",
-		"oxlint": "^1.92.0"
+		"oxlint": "^1.97.0"
 	}
 }
