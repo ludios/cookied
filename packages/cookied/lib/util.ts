@@ -67,9 +67,13 @@ export function dbg<T>(obj: T): T {
  * reserved by sql.begin or sql.reserve, still keeps the process alive; the connection
  * of sql.listen, between notifications, does not.
  *
- * A request (a query, sql.begin, or sql.reserve) that waits more than 10 seconds for a
- * connection rejects with QUEUE_TIMEOUT, unsent, so that a pool whose connections are all
- * stuck makes requests fail instead of hanging them for good.
+ * A request (a query, sql.begin, or sql.reserve) that no connection can take for more than
+ * 10 seconds rejects with QUEUE_TIMEOUT, unsent. So a pool whose connections are all held by
+ * stuck transactions or reservations fails new requests instead of hanging them for good.
+ * A connection can't take a request while sql.begin or sql.reserve holds it, while it has
+ * max_pipeline queries in flight, or while it is still opening. A query that the pool has
+ * sent on a connection, behind a stuck one, isn't limited by this (statement_timeout can
+ * limit it). A queue_timeout in DATABASE_URI or in PGQUEUE_TIMEOUT takes the place of the 10.
  *
  * @returns the pool, of at most 20 connections; `end()` it to close its connections
  */
@@ -87,10 +91,12 @@ export function default_sql(): Sql {
 	// Over a socket, keep each connection open instead of replacing it after
 	// postgres.js's default lifetime of 30 to 60 minutes.
 	const via_socket = url.searchParams.get("host")?.startsWith("/") ?? false;
+	// postgres.js reads an option from the options object before the URI and the environment
+	const queue_timeout_set = url.searchParams.has("queue_timeout") || Boolean(process.env.PGQUEUE_TIMEOUT);
 	return postgres(database_uri, {
 		max:           50,
 		max_lifetime:  via_socket ? null : undefined,
-		queue_timeout: 10,
+		queue_timeout: queue_timeout_set ? undefined : 10,
 		unref_sockets: true,
 	});
 }
