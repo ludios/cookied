@@ -56,8 +56,8 @@ importers:
         version: https://codeload.github.com/ludios/postgres/tar.gz/cb9e77e8d617ed85bd34f0e9171ede9f4f78d9a0
     devDependencies:
       '@logtape/logtape':
-        specifier: ^2.4.2
-        version: 2.4.2
+        specifier: ^2.4.3
+        version: 2.4.3
       '@sveltejs/adapter-auto':
         specifier: ^8.0.0
         version: 8.0.0(@sveltejs/kit@3.1.1(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.3)(vite@8.3.6(@types/node@26.6.6)))(svelte@5.57.3)(typescript@6.0.3)(vite@8.3.6(@types/node@26.6.6)))
@@ -108,6 +108,9 @@ packages:
 
   '@logtape/logtape@2.4.2':
     resolution: {integrity: sha512-YJyC1gEMgWmTqJTRtKkjgasEbi8/0gP7Dj8n6bL46gQIAhpTY8uXJ+1QYMOgF5asotlGMvy3G7ejXUe45Yd1MQ==}
+
+  '@logtape/logtape@2.4.3':
+    resolution: {integrity: sha512-EkXZ9QjKT3yTeA3HN3eCNlMJ0heTx3+WIC1RUAH68qvkqIZRwIbRSBzM7vBXSjtf4qSON9h0j9X1gvQeIywr+w==}
 
   '@ludios/node-inspect-extracted@3.3.4':
     resolution: {integrity: sha512-pRn7EVjC1UAZ0MzE0WEk6lhoQOsXtVPfwPJcZYTjaXr/QTW/9uLA0QkL5H4kCeKpujx3xwJnCHUZBiZRl38NaA==}
@@ -820,6 +823,8 @@ snapshots:
 
   '@logtape/logtape@2.4.2': {}
 
+  '@logtape/logtape@2.4.3': {}
+
   '@ludios/node-inspect-extracted@3.3.4': {}
 
   '@oxc-project/types@0.156.0': {}
@@ -1153,7 +1158,7 @@ snapshots:
 
   postgres@https://codeload.github.com/ludios/postgres/tar.gz/cb9e77e8d617ed85bd34f0e9171ede9f4f78d9a0:
     dependencies:
-      '@logtape/logtape': 2.4.2
+      '@logtape/logtape': 2.4.3
 
   pure-rand@8.4.2: {}
 
