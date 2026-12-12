@@ -38,7 +38,7 @@ importers:
         version: 4.13.0
       postgres:
         specifier: github:ludios/postgres#prime
-        version: https://codeload.github.com/ludios/postgres/tar.gz/decefba062188a5d1ba4a5b99667607d86e95380
+        version: https://codeload.github.com/ludios/postgres/tar.gz/74ee48fff14db5bca92a56a966ebcadae3df352f
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -53,7 +53,7 @@ importers:
         version: link:../cookied
       postgres:
         specifier: github:ludios/postgres#prime
-        version: https://codeload.github.com/ludios/postgres/tar.gz/decefba062188a5d1ba4a5b99667607d86e95380
+        version: https://codeload.github.com/ludios/postgres/tar.gz/74ee48fff14db5bca92a56a966ebcadae3df352f
     devDependencies:
       '@logtape/logtape':
         specifier: ^2.4.3
@@ -631,8 +631,8 @@ packages:
     resolution: {integrity: sha512-P1Qzj0XXZjMda74C7qiVnBG90UKNbyNUAOeQRBW8X63RsIMV57gevRqjnkELdwtZ/S2/uQFksJhmwuN8xShLPw==}
     engines: {node: ^10 || ^12 || >=14}
 
-  postgres@https://codeload.github.com/ludios/postgres/tar.gz/decefba062188a5d1ba4a5b99667607d86e95380:
-    resolution: {gitHosted: true, integrity: sha512-aHz97KBuiTlu0JxY5WN5oHwwYiFdbYGco5u/SqMlqXeI3BsKmMFAp6Dy73eg6VQskAbZbWazUTb3Iw1/ztWxnw==, tarball: https://codeload.github.com/ludios/postgres/tar.gz/decefba062188a5d1ba4a5b99667607d86e95380}
+  postgres@https://codeload.github.com/ludios/postgres/tar.gz/74ee48fff14db5bca92a56a966ebcadae3df352f:
+    resolution: {gitHosted: true, integrity: sha512-ihNYuB7+GvQmJV8e57SwXy2TDdEQxaGuqwxr2WUbIDJrgK7k0FGvR0SHQ+KDTvmtLwlF6GYnXJ9SkmG68XcYVw==, tarball: https://codeload.github.com/ludios/postgres/tar.gz/74ee48fff14db5bca92a56a966ebcadae3df352f}
     version: 4.0.0
     engines: {node: '>=22'}
 
@@ -1158,7 +1158,7 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.3.0
 
-  postgres@https://codeload.github.com/ludios/postgres/tar.gz/decefba062188a5d1ba4a5b99667607d86e95380:
+  postgres@https://codeload.github.com/ludios/postgres/tar.gz/74ee48fff14db5bca92a56a966ebcadae3df352f:
     dependencies:
       '@logtape/logtape': 2.4.3
 
