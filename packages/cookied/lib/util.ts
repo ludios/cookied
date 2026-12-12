@@ -67,6 +67,10 @@ export function dbg<T>(obj: T): T {
  * reserved by sql.begin or sql.reserve, still keeps the process alive; the connection
  * of sql.listen, between notifications, does not.
  *
+ * A request (a query, sql.begin, or sql.reserve) that waits more than 10 seconds for a
+ * connection rejects with QUEUE_TIMEOUT, unsent, so that a pool whose connections are all
+ * stuck makes requests fail instead of hanging them for good.
+ *
  * @returns the pool, of at most 20 connections; `end()` it to close its connections
  */
 export function default_sql(): Sql {
@@ -86,6 +90,7 @@ export function default_sql(): Sql {
 	return postgres(database_uri, {
 		max:           20,
 		max_lifetime:  via_socket ? null : undefined,
+		queue_timeout: 10,
 		unref_sockets: true,
 	});
 }
